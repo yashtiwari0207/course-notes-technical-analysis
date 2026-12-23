@@ -558,7 +558,17 @@ window.addEventListener('load', function () {
     it.pad = it.H - h;
     it.head = /^H[123]$/.test(tag);
     it.top = (tag === 'H1' || tag === 'H2') ? G : 0;
+    it.minH = it.H;
+    if (tag === 'UL' && el.children.length > 1) {
+      var m1 = measureWith(el, function (c) { c.appendChild(el.children[0].cloneNode(true)); });
+      it.minH = snap(el, m1);
+    } else if (el.classList.contains('code')) {
+      var ls = el.textContent.split('\n');
+      if (ls.length > 3) { var m2 = measureWith(el, function (c) { c.textContent = ls.slice(0, 2).join('\n'); }); it.minH = snap(el, m2); }
+    }
+
   });
+
   var out = [], cur = null, y = 0;
   function start(label) {
     cur = document.createElement('div');
@@ -566,19 +576,59 @@ window.addEventListener('load', function () {
     cur.innerHTML = '<span class="chap">' + label + '</span>';
     out.push(cur); y = TOP;
   }
-  items.forEach(function (it, i) {
+  function snap(el, h) {
+    return (['P', 'UL', 'OL', 'H1', 'H2', 'H3'].indexOf(el.tagName) >= 0) ? Math.ceil(h / G) * G : Math.ceil((h + 8) / G) * G;
+  }
+  function measureWith(el, fill) {
+    var c = el.cloneNode(false); c.style.margin = '0'; fill(c);
+    meas.appendChild(c); var h = c.offsetHeight; meas.removeChild(c); return h;
+  }
+  function isSplittable(it) { return it.el.classList.contains('code') || it.el.tagName === 'UL'; }
+  function splitItem(it, avail, idx, minRopt) {
+    var el = it.el, isCode = el.classList.contains('code'), isUl = el.tagName === 'UL';
+    if (!isCode && !isUl) return false;
+    var parts = isCode ? el.textContent.split('\n') : Array.prototype.slice.call(el.children);
+    var minK = isCode ? 2 : 1, minR = isCode ? (minRopt || 2) : 1;
+    for (var k = parts.length - minR; k >= minK; k--) {
+      var h = measureWith(el, function (c) {
+        if (isCode) c.textContent = parts.slice(0, k).join('\n');
+        else parts.slice(0, k).forEach(function (li) { c.appendChild(li.cloneNode(true)); });
+      });
+      if (snap(el, h) <= avail) {
+        var restEl = el.cloneNode(false);
+        if (isCode) { el.textContent = parts.slice(0, k).join('\n'); restEl.textContent = parts.slice(k).join('\n'); }
+        else { parts.slice(k).forEach(function (li) { restEl.appendChild(li); }); }
+        meas.appendChild(restEl);
+        var h1 = el.offsetHeight, h2 = restEl.offsetHeight;
+        it.H = snap(el, h1); it.pad = it.H - h1; it.minH = it.H;
+        var H2 = snap(restEl, h2);
+        items.splice(idx + 1, 0, { el: restEl, label: it.label, brk: false, H: H2, pad: H2 - h2, head: false, top: 0, minH: H2 });
+        return true;
+      }
+    }
+    return false;
+  }
+  function att(a, b) { return a && b && a.el.tagName === 'P' && (b.el.tagName === 'TABLE' || b.el.tagName === 'svg'); }
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
     if (!cur || (it.brk && y > TOP + 330)) start(it.label);
     var need = it.H + (y > TOP ? it.top : 0);
-    var keep = 0, nx = items[i + 1];
-    var j = i + 1; function att(a, b) { return a && b && a.el.tagName === 'P' && (b.el.tagName === 'TABLE' || b.el.tagName === 'svg'); } if (it.head && nx) { keep = nx.H; while (att(items[j], items[j + 1])) { j++; keep += items[j].H; } } else if (att(it, nx)) { keep = nx.H; }
+    var keep = 0, nx = items[i + 1], j = i + 1;
+    if (it.head && nx) {
+      keep = isSplittable(nx) ? nx.minH : nx.H;
+      while (att(items[j], items[j + 1])) { j++; keep += items[j].H; }
+    } else if (att(it, nx)) { keep = nx.H; }
     if (it.el.classList.contains('code') && nx && nx.el.classList.contains('out')) keep = nx.H;
-    if (y + need + keep > LIMIT && y > TOP) { start(it.label); need = it.H; }
+    if (y + need + keep > LIMIT && y > TOP) {
+      var sp = (y + need > LIMIT) ? splitItem(it, LIMIT - y - it.top, i, 2) : ((LIMIT - y >= 8 * G) ? splitItem(it, LIMIT - y - it.top, i, 4) : false);
+      if (sp) { need = it.H + it.top; } else { start(it.label); need = it.H; }
+    }
     if (y > TOP && it.top) it.el.style.marginTop = it.top + 'px';
     it.el.style.marginBottom = it.pad + 'px';
     cur.appendChild(it.el);
     y += need;
     cur.setAttribute('data-y', y);
-  });
+  }
   out.forEach(function (pg, i) {
     var n = document.createElement('span');
     n.className = 'pn'; n.textContent = '— ' + (i + 2) + ' —';
